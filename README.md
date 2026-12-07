@@ -11,7 +11,7 @@ can poke at the admin UI without permanently breaking anything.
 | `scripts/setup.sh` | One-time LXC bootstrap: installs deps, clones ShowPilot, registers PM2 processes, sets up cron + logrotate |
 | `scripts/build-seed.sh` | Constructs the "golden" seed data dir that resets restore from |
 | `scripts/reset.sh` | Cron'd every 10 min: stops processes, restores seed, restarts |
-| `fakeplugin/fake-plugin.js` | Pretends to be FPP+ShowPilot-plugin; cycles 4 holiday tracks at ~2.5min each |
+| `fakeplugin/fake-plugin.js` | Pretends to be FPP+ShowPilot-plugin; cycles 5 original tracks (real audio + cover art) |
 | `fakeplugin/package.json` | Fake plugin's package metadata (zero deps) |
 | `ecosystem.config.js` | PM2 ecosystem registering both processes by name |
 
@@ -116,6 +116,32 @@ sudo /opt/showpilot-demo/scripts/build-seed.sh fresh
 `fresh` mode wipes everything, including the auto-generated `secrets.json`, and
 generates a brand-new showToken. The fake plugin auto-discovers the new token
 on its next 60s polling cycle.
+
+### Demo songs and the Stage Lights template
+
+The fake plugin plays five original songs (`fakeplugin/audio/`, real audio, so
+Listen on Phone plays music). Their cover art is the artwork embedded in each
+MP3, served from `https://showpilot.dev/demo/art/` (the site sends CORS headers
+there so the template can read the colours).
+
+`templates/stage-lights.html` is the demo's viewer page: an all-season theme
+whose lights take their colours from the playing song's cover art. To use it,
+paste it into **Viewer Page → Templates → New template** in the demo admin,
+make it active, then snapshot.
+
+After changing the songs or the template, update the live copy and re-snapshot,
+otherwise each reset brings back the old seed:
+
+```bash
+# with the updated bundle in /opt/showpilot-demo-bundle (git pull or a fresh copy):
+cd /opt/showpilot-demo-bundle
+cp -f fakeplugin/fake-plugin.js /opt/showpilot-demo-fakeplugin/
+rm -f /opt/showpilot-demo-fakeplugin/audio/*.mp3
+cp -f fakeplugin/audio/*.mp3 /opt/showpilot-demo-fakeplugin/audio/
+sudo -u showpilot HOME=/var/lib/showpilot pm2 restart showpilot-demo-fakeplugin
+# wait ~1 minute (songs sync and upload), set the template active, then:
+sudo /opt/showpilot-demo/scripts/build-seed.sh snapshot
+```
 
 ## Operational commands
 

@@ -3,9 +3,8 @@
 // ============================================================
 // Pretends to be Falcon Player + the ShowPilot FPP plugin so the demo
 // instance has something to display. Cycles through a fixed set of
-// "tracks" (no real audio — the viewer won't have an audio gate
-// because demo mode disables location verification anyway, and we
-// just want the now-playing UI to animate).
+// tracks and uploads their real MP3s, so Listen on Phone plays music
+// in sync with the now-playing state.
 //
 // Endpoints called (all require Bearer <showToken>):
 //   POST /api/plugin/heartbeat     — every 30s, with version
@@ -37,9 +36,8 @@ const { URL } = require('url');
 const SHOWPILOT_URL = process.env.SHOWPILOT_URL || 'http://127.0.0.1:3100';
 const SECRETS_PATH = process.env.SHOWPILOT_SECRETS_PATH ||
   path.join(__dirname, '..', 'showpilot', 'data', 'secrets.json');
-// Silent MP3 files live next to fake-plugin.js in audio/. They're
-// pre-generated (one per track in TRACKS, durations matching) and
-// uploaded into ShowPilot's audio cache so /api/audio-stream/* serves
+// The demo's MP3s live next to fake-plugin.js in audio/ (one per
+// track in TRACKS, durations matching) and are uploaded into ShowPilot's audio cache so /api/audio-stream/* serves
 // them without "Load failed" on the viewer.
 const AUDIO_DIR = path.join(__dirname, 'audio');
 const VERSION = '0.0.1-demo';
@@ -50,40 +48,54 @@ const VERSION = '0.0.1-demo';
 // Each track is what FPP would call a "sequence": a name (the FPP
 // filename, used as the sync key), display name, artist, length, and
 // a stable image URL we'll seed into the sequences table for cover art.
-// 4 tracks at ~2:30 each → 10 minute cycle, matching the reset cycle
-// roughly so visitors see at least one track change per visit.
+// Five original tracks made for ShowPilot (no licensing strings
+// attached), mixed styles on purpose so every viewer template has
+// something to show. Cover art is the artwork embedded in each MP3,
+// hosted on showpilot.dev so it survives the seed reset.
+// Durations are the real MP3 lengths (ffprobe), rounded down.
+// Cycle is ~12.6 min; the reset only restarts ShowPilot, this process
+// keeps its place in the playlist.
+const ART = 'https://showpilot.dev/demo/art/';
 const TRACKS = [
   {
-    name: 'Wizards_in_Winter',
-    displayName: 'Wizards in Winter',
-    artist: 'Trans-Siberian Orchestra',
-    durationSeconds: 150,
-    imageUrl: '',
-    mediaName: 'wizards_in_winter.mp3',
+    name: 'The_Final_Bell',
+    displayName: 'The Final Bell',
+    artist: 'ShowPilot Originals',
+    durationSeconds: 149,
+    imageUrl: ART + 'the-final-bell.jpg',
+    mediaName: 'the_final_bell.mp3',
   },
   {
-    name: 'Carol_of_the_Bells',
-    displayName: 'Carol of the Bells',
-    artist: 'Pentatonix',
-    durationSeconds: 145,
-    imageUrl: '',
-    mediaName: 'carol_of_the_bells.mp3',
+    name: 'Ominous_Swing',
+    displayName: 'Ominous Swing',
+    artist: 'ShowPilot Originals',
+    durationSeconds: 149,
+    imageUrl: ART + 'ominous-swing.jpg',
+    mediaName: 'ominous_swing.mp3',
   },
   {
-    name: 'Linus_and_Lucy',
-    displayName: 'Linus & Lucy',
-    artist: 'Vince Guaraldi Trio',
-    durationSeconds: 160,
-    imageUrl: '',
-    mediaName: 'linus_and_lucy.mp3',
+    name: 'Sleigh_Bell_Lift',
+    displayName: 'Sleigh-Bell Lift',
+    artist: 'ShowPilot Originals',
+    durationSeconds: 149,
+    imageUrl: ART + 'sleigh-bell-lift.jpg',
+    mediaName: 'sleigh_bell_lift.mp3',
   },
   {
-    name: 'All_I_Want_for_Christmas',
-    displayName: 'All I Want for Christmas Is You',
-    artist: 'Mariah Carey',
-    durationSeconds: 155,
-    imageUrl: '',
-    mediaName: 'all_i_want_for_christmas.mp3',
+    name: 'Sleigh_Bells_Galore',
+    displayName: 'Sleigh Bells Galore',
+    artist: 'ShowPilot Originals',
+    durationSeconds: 122,
+    imageUrl: ART + 'sleigh-bells-galore.jpg',
+    mediaName: 'sleigh_bells_galore.mp3',
+  },
+  {
+    name: 'Sparkling_Top',
+    displayName: 'Sparkling Top',
+    artist: 'ShowPilot Originals',
+    durationSeconds: 186,
+    imageUrl: ART + 'sparkling-top.jpg',
+    mediaName: 'sparkling_top.mp3',
   },
 ];
 
@@ -312,18 +324,17 @@ async function syncSequences() {
 // ============================================================
 // Audio cache uploads
 // ============================================================
-// Each track in TRACKS has a corresponding silent MP3 in ./audio/
-// (e.g. wizards_in_winter.mp3 for the Wizards in Winter track). We
+// Each track in TRACKS has a corresponding MP3 in ./audio/
+// (e.g. the_final_bell.mp3 for The Final Bell). We
 // upload these into ShowPilot's audio cache via the same plugin
 // endpoint the real ShowPilot FPP plugin uses. Once cached and
 // stamped onto sequences.audio_hash, /api/audio-stream/<sequence>
-// serves the silent file from disk — the viewer player loads it
+// serves the file from disk — the viewer player loads it
 // successfully (no "Load failed: audio load failed"), shows the
 // cover/title/artist, and the play icon stays in playing state.
 //
-// The audio is silent so visitors can use the viewer page without
-// a real show audio file, and the demo's track-cycling timing
-// matches what the fake plugin's TRACKS array advertises.
+// The audio is real music, so visitors can try Listen on Phone and
+// hear it in sync; the track-cycling timing matches the TRACKS array.
 
 let audioUploadsAttemptedAt = 0;
 let audioUploadsSucceeded = false;
@@ -353,7 +364,7 @@ async function uploadRaw(urlPath, bodyBuf, contentType) {
       });
       req.on('error', reject);
       // Audio uploads are larger than JSON requests, so a more generous
-      // timeout. 30s is plenty for ~600KB on localhost.
+      // timeout. 30s is plenty for a ~4 MB song on localhost.
       req.setTimeout(30000, () => { req.destroy(new Error('timeout')); });
       req.write(bodyBuf);
       req.end();
@@ -401,7 +412,7 @@ async function uploadAudioFiles() {
   if (now - audioUploadsAttemptedAt < 60000) return;
   audioUploadsAttemptedAt = now;
 
-  // Load all the silent MP3s from disk + compute hashes.
+  // Load all the MP3s from disk + compute hashes.
   const files = [];
   for (const t of TRACKS) {
     const filePath = path.join(AUDIO_DIR, t.mediaName);
@@ -486,7 +497,7 @@ async function announceStart() {
 console.log('[fake-plugin] starting');
 console.log('[fake-plugin] target: ' + SHOWPILOT_URL);
 console.log('[fake-plugin] secrets: ' + SECRETS_PATH);
-console.log('[fake-plugin] tracks: ' + TRACKS.length + ' × ~2.5min = ~10min cycle');
+console.log('[fake-plugin] tracks: ' + TRACKS.length + ', cycle ' + Math.round(TRACKS.reduce((a, t) => a + t.durationSeconds, 0) / 60) + ' min');
 
 // Wait for token, then sync, then announce, then start ticking
 (async function bootstrap() {
