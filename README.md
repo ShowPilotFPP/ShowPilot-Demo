@@ -171,6 +171,10 @@ pm2 restart showpilot-demo
 # environment runs). Copies in the tunnel overlay and refuses to update if
 # ShowPilot added a tunnel endpoint the overlay doesn't neuter.
 sudo bash /opt/showpilot-demo-bundle/scripts/update-showpilot.sh
+
+# Run a different branch for testing (e.g. beta), and back to main after:
+sudo bash /opt/showpilot-demo-bundle/scripts/update-showpilot.sh beta
+sudo bash /opt/showpilot-demo-bundle/scripts/update-showpilot.sh main
 ```
 
 ### Cloudflare Tunnel overlay
