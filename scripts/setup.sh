@@ -164,7 +164,7 @@ module.exports = {
 
   // ===== DEMO MODE =====
   demoMode: true,
-  demoResetIntervalMinutes: 10,
+  demoResetIntervalMinutes: 60,
   demoCredentialsHint: 'admin / admin',
 
   logLevel: 'info',
@@ -197,15 +197,15 @@ chown -R showpilot:showpilot "$LIVE_DIR" "$FAKEPLUGIN_DIR"
 # Seed dir is touched by reset.sh (root via cron) — leave as root-owned
 
 # ============================================================
-# 10. Cron — every 10 min
+# 10. Cron — every hour
 # ============================================================
 log "installing cron entry..."
 cat > /etc/cron.d/showpilot-demo <<EOF
-# ShowPilot Demo — reset every 10 minutes
+# ShowPilot Demo — reset every hour
 # Managed by /opt/showpilot-demo/scripts/setup.sh — do not edit by hand.
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-*/10 * * * * root /opt/showpilot-demo/scripts/reset.sh
+0 * * * * root /opt/showpilot-demo/scripts/reset.sh
 EOF
 chmod 644 /etc/cron.d/showpilot-demo
 

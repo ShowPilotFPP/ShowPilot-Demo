@@ -1,7 +1,7 @@
 # ShowPilot Demo LXC Bundle
 
 This bundle provisions a public demo instance of ShowPilot — a fake-plugin-driven
-ShowPilot install that resets itself to a known state every 10 minutes so visitors
+ShowPilot install that resets itself to a known state every hour so visitors
 can poke at the admin UI without permanently breaking anything.
 
 ## What's in this bundle
@@ -10,7 +10,7 @@ can poke at the admin UI without permanently breaking anything.
 |---|---|
 | `scripts/setup.sh` | One-time LXC bootstrap: installs deps, clones ShowPilot, registers PM2 processes, sets up cron + logrotate |
 | `scripts/build-seed.sh` | Constructs the "golden" seed data dir that resets restore from |
-| `scripts/reset.sh` | Cron'd every 10 min: stops processes, restores seed, restarts |
+| `scripts/reset.sh` | Cron'd every hour: stops processes, restores seed, restarts |
 | `fakeplugin/fake-plugin.js` | Pretends to be FPP+ShowPilot-plugin; cycles 5 original tracks (real audio + cover art) |
 | `fakeplugin/package.json` | Fake plugin's package metadata (zero deps) |
 | `ecosystem.config.js` | PM2 ecosystem registering both processes by name |
@@ -33,7 +33,7 @@ can poke at the admin UI without permanently breaking anything.
 │             ▼                                                  │
 │  ┌──────────────────────┐                                      │
 │  │ /opt/showpilot-demo/ │                                      │
-│  │   data/              │ ← restored from seed every 10 min    │
+│  │   data/              │ ← restored from seed every hour      │
 │  │     showpilot.db     │                                      │
 │  │     secrets.json     │                                      │
 │  │     demo-next-       │                                      │
@@ -48,7 +48,7 @@ can poke at the admin UI without permanently breaking anything.
 │                                                                │
 │  ┌──────────────────────┐                                      │
 │  │ /etc/cron.d/         │                                      │
-│  │  showpilot-demo      │ ← */10 * * * * reset.sh              │
+│  │  showpilot-demo      │ ← 0 * * * * reset.sh (hourly)        │
 │  └──────────────────────┘                                      │
 └────────────────────────────────────────────────────────────────┘
               │
@@ -87,7 +87,7 @@ pm2 status
 # Both showpilot-demo and showpilot-demo-fakeplugin should be "online"
 ```
 
-That's it. The cron entry runs every 10 minutes and restores the seed.
+That's it. The cron entry runs every hour and restores the seed.
 
 ## Customizing the demo's preconfigured state
 
@@ -216,7 +216,7 @@ sudo chown -R showpilot:showpilot /opt/showpilot-demo/data
 **"the banner says 'Resets in —' (no countdown)"**
 That means `data/demo-next-reset.json` is missing or malformed. The first-ever
 boot before reset.sh has run is the only legitimate time you'd see this. Either
-wait for the next cron tick (≤10 min) or force a reset:
+wait for the next cron tick (≤1 hour) or force a reset:
 ```bash
 sudo /opt/showpilot-demo/scripts/reset.sh
 ```
@@ -267,7 +267,7 @@ These were considered and deferred:
   stay non-Secure for that reason.
 - **A "captcha" or rate-limit on the admin login.** Demo password is public,
   so bots will try to log in and run admin actions. Reset cycle is the only
-  defense — after 10 min, anything they did is gone. If this becomes a real
+  defense — after an hour at most, anything they did is gone. If this becomes a real
   problem, add a Cloudflare challenge at the proxy layer.
 - **Disabling Cloudflare Tunnel admin UI** (v0.29.0+ feature). Visitors could
   in principle try to set up a tunnel via the demo. Reset wipes any state,

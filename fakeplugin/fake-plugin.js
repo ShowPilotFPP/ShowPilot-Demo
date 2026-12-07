@@ -127,7 +127,7 @@ function loadToken() {
 let trackIndex = 0;
 let trackStartedAt = Date.now();
 
-// The reset cron restarts this process every 10 minutes. Without a memory
+// The reset cron restarts this process every hour. Without a memory
 // of what was playing, every restart began again at track 0, so visitors
 // heard the first song over and over. The current track and when it
 // started are saved here and picked up again on start.

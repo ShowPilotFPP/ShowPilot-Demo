@@ -33,7 +33,7 @@ set -euo pipefail
 LIVE_DIR="/opt/showpilot-demo"
 SEED_DIR="/opt/showpilot-demo-seed"
 SHOWPILOT_PORT="${SHOWPILOT_PORT:-3100}"
-RESET_INTERVAL_MIN="${RESET_INTERVAL_MIN:-10}"
+RESET_INTERVAL_MIN="${RESET_INTERVAL_MIN:-60}"
 LOG_FILE="/var/log/showpilot-demo-reset.log"
 
 # Append-only logging with timestamps, suitable for tail -f

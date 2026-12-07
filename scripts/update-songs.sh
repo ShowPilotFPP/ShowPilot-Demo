@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 # ShowPilot Demo — install the demo songs + Stage Lights template
+# (also brings the reset scripts up to date and sets the hourly reset)
 # ============================================================
 # Downloads the current fake plugin, its MP3s and the Stage Lights
 # viewer template from GitHub, restarts the fake plugin so ShowPilot
@@ -28,13 +29,9 @@ log() { echo "[update-songs] $*"; }
 command -v sqlite3 >/dev/null || { echo "sqlite3 is missing (apt install sqlite3)."; exit 1; }
 
 # Pause the reset cron; put it back however this script ends.
-if [ -f "$CRON" ]; then
-  mv "$CRON" "$TMP/cron.bak"
-  trap 'mv "$TMP/cron.bak" "$CRON"; rm -rf "$TMP"; echo "[update-songs] reset cron restored"' EXIT
-  log "reset cron paused"
-else
-  trap 'rm -rf "$TMP"' EXIT
-fi
+[ -f "$CRON" ] && mv "$CRON" "$TMP/cron.bak"
+trap '[ -f "$TMP/cron.bak" ] && mv "$TMP/cron.bak" "$CRON" && echo "[update-songs] reset cron back on"; rm -rf "$TMP"' EXIT
+log "reset cron paused"
 
 log "downloading fake plugin, songs and template..."
 curl -fsSL "$RAW/fakeplugin/fake-plugin.js" -o "$TMP/fake-plugin.js"
@@ -44,6 +41,9 @@ for s in $SONGS; do
   curl -fsSL "$RAW/fakeplugin/audio/$s.mp3" -o "$TMP/audio/$s.mp3"
 done
 curl -fsSL "$RAW/templates/stage-lights.html" -o "$TMP/stage-lights.html"
+curl -fsSL "$RAW/scripts/reset.sh" -o "$TMP/reset.sh"
+curl -fsSL "$RAW/scripts/build-seed.sh" -o "$TMP/build-seed.sh"
+bash -n "$TMP/reset.sh" && bash -n "$TMP/build-seed.sh"
 grep -q '{PLAYLISTS}' "$TMP/stage-lights.html" || { echo "Template download looks wrong."; exit 1; }
 
 log "installing into $FP_DIR..."
@@ -52,6 +52,22 @@ mkdir -p "$FP_DIR/audio"
 rm -f "$FP_DIR/audio/"*.mp3
 cp -f "$TMP/audio/"*.mp3 "$FP_DIR/audio/"
 chmod 644 "$FP_DIR/audio/"*.mp3
+
+log "updating reset scripts and switching to an hourly reset..."
+cp -f "$TMP/reset.sh" "$TMP/build-seed.sh" /opt/showpilot-demo/scripts/
+chmod +x /opt/showpilot-demo/scripts/reset.sh /opt/showpilot-demo/scripts/build-seed.sh
+# The banner's countdown reads this from config.js (ShowPilot restarts during the snapshot).
+sed -i -E 's/demoResetIntervalMinutes: *[0-9]+/demoResetIntervalMinutes: 60/' /opt/showpilot-demo/config.js
+# New cron entry. Written where the trap restores from, so it goes live
+# when this script ends (and the reset stays paused until then).
+cat > "$TMP/cron.bak" <<'CRONEOF'
+# ShowPilot Demo — reset every hour
+# Managed by /opt/showpilot-demo/scripts/setup.sh — do not edit by hand.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 * * * * root /opt/showpilot-demo/scripts/reset.sh
+CRONEOF
+chmod 644 "$TMP/cron.bak"
 
 log "restarting the fake plugin..."
 pm2 restart showpilot-demo-fakeplugin >/dev/null
@@ -88,5 +104,5 @@ code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/ || true)"
 log "saving this as the new seed..."
 /opt/showpilot-demo/scripts/build-seed.sh snapshot
 
-log "done. Open https://demo.showpilot.dev to check."
+log "done. Open https://demo.showpilot.dev to check. The demo now resets every hour, on the hour."
 sqlite3 "$DB" "SELECT display_name FROM sequences ORDER BY sort_order;" | sed 's/^/  song: /'

@@ -137,7 +137,8 @@ rm -rf "$LIVE_DIR/data"
 cp -a "$SEED_DIR/data" "$LIVE_DIR/data"
 chown -R showpilot:showpilot "$LIVE_DIR/data" 2>/dev/null || true
 
-NEXT_RESET="$(date -u -d "+10 minutes" +%Y-%m-%dT%H:%M:%S.000Z)"
+# The cron resets on the hour, so the next reset is the top of the next hour.
+NEXT_RESET="$(date -u -d "$(date -u +%Y-%m-%dT%H:00:00Z) + 1 hour" +%Y-%m-%dT%H:%M:%S.000Z)"
 echo "{\"nextResetAt\":\"$NEXT_RESET\"}" > "$LIVE_DIR/data/demo-next-reset.json"
 chown showpilot:showpilot "$LIVE_DIR/data/demo-next-reset.json" 2>/dev/null || true
 
