@@ -249,8 +249,12 @@ It POSTs the same shape of payloads as the real ShowPilot FPP plugin would,
 authenticated with the same Bearer-token scheme. ShowPilot can't tell the
 difference (and shouldn't — the protocol is the abstraction).
 
-Tracks are hardcoded in `fake-plugin.js`. To add or remove tracks, edit the
-`TRACKS` array. After editing, re-run `build-seed.sh` so the seed picks up
+Tracks are hardcoded in `fake-plugin.js`. At the end of each song it asks
+ShowPilot what to play (`GET /api/plugin/state`: vote winner, jukebox request,
+PSA, race winner), like the real plugin, and otherwise plays the next track.
+It saves the current track to `state.json` next to itself, so the reset's
+restart carries on mid-song instead of starting over at track 1. To add or
+remove tracks, edit the `TRACKS` array. After editing, re-run `build-seed.sh` so the seed picks up
 the new sequence list — otherwise resets will keep restoring the old sequences
 table while the fake plugin tries to sync new ones, which works but creates
 temporary inconsistency between resets.

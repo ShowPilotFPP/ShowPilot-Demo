@@ -126,6 +126,34 @@ function loadToken() {
 //   reset state knows what's playing and which sequences exist.
 let trackIndex = 0;
 let trackStartedAt = Date.now();
+
+// The reset cron restarts this process every 10 minutes. Without a memory
+// of what was playing, every restart began again at track 0, so visitors
+// heard the first song over and over. The current track and when it
+// started are saved here and picked up again on start.
+const STATE_PATH = process.env.FAKEPLUGIN_STATE_PATH || path.join(__dirname, 'state.json');
+function saveState() {
+  try {
+    fs.writeFileSync(STATE_PATH, JSON.stringify({ name: TRACKS[trackIndex].name, startedAt: trackStartedAt }));
+  } catch (_e) { /* not fatal: we just start from the top next time */ }
+}
+(function loadState() {
+  try {
+    const st = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+    const i = TRACKS.findIndex(t => t.name === st.name);
+    if (i >= 0 && Number.isFinite(st.startedAt)) {
+      trackIndex = i;
+      trackStartedAt = st.startedAt;
+      // Longer gap than the track (process was down a while): carry on
+      // through the playlist as if it had kept playing.
+      let guard = 0;
+      while ((Date.now() - trackStartedAt) / 1000 >= TRACKS[trackIndex].durationSeconds && guard++ < 1000) {
+        trackStartedAt += TRACKS[trackIndex].durationSeconds * 1000;
+        trackIndex = (trackIndex + 1) % TRACKS.length;
+      }
+    }
+  } catch (_e) { /* first run */ }
+})();
 let lastSyncAt = 0;
 let token = null;
 let lastTokenAttempt = 0;
@@ -227,6 +255,27 @@ async function post(path, body) {
 }
 
 // ============================================================
+// What should play next? Same call and same precedence as the real
+// plugin / the test suite's show player: GET /api/plugin/state hands out
+// the PSA, vote winner, jukebox request or race winner, if any.
+// ============================================================
+let advancing = false;
+async function whatNext() {
+  if (!token) return null;
+  let r;
+  try { r = await rawRequest('GET', '/api/plugin/state', null, token); }
+  catch (err) { logErr('network', '/api/plugin/state', err.message || String(err)); return null; }
+  if (r.status < 200 || r.status >= 300) { logErr('http', '/api/plugin/state', 'HTTP ' + r.status); return null; }
+  let st;
+  try { st = JSON.parse(r.body); } catch (_e) { return null; }
+  if (st.psa && st.psa.sequence) return { name: st.psa.sequence, why: 'psa' };
+  if (st.mode === 'VOTING' && st.winningVote && st.winningVote.sequence) return { name: st.winningVote.sequence, why: 'vote' };
+  if ((st.mode === 'JUKEBOX' || st.viewerMode === 'LISTEN') && st.nextRequest && st.nextRequest.sequence) return { name: st.nextRequest.sequence, why: 'request' };
+  if (st.mode === 'RACE' && st.raceWinner && st.raceWinner.sequence) return { name: st.raceWinner.sequence, why: 'race' };
+  return null;
+}
+
+// ============================================================
 // Tick — run every 1 second
 // ============================================================
 async function tick() {
@@ -272,15 +321,25 @@ async function tick() {
   const cur = TRACKS[trackIndex];
   const elapsed = (now - trackStartedAt) / 1000;
 
-  // Track has finished — advance.
+  // Track has finished — ask ShowPilot what to play (vote winner, jukebox
+  // request, PSA), like the real plugin; otherwise the next in the playlist.
   if (elapsed >= cur.durationSeconds) {
-    trackIndex = (trackIndex + 1) % TRACKS.length;
-    trackStartedAt = now;
-    const next = TRACKS[trackIndex];
-    console.log('[fake-plugin] now playing: ' + next.displayName);
-    await post('/api/plugin/playing', { sequence: next.name, seconds_played: 0 });
-    const upcoming = TRACKS[(trackIndex + 1) % TRACKS.length];
-    await post('/api/plugin/next', { sequence: upcoming.name });
+    if (advancing) return;
+    advancing = true;
+    try {
+      const pick = await whatNext();
+      const i = pick ? TRACKS.findIndex(t => t.name === pick.name) : -1;
+      trackIndex = i >= 0 ? i : (trackIndex + 1) % TRACKS.length;
+      trackStartedAt = Date.now();
+      saveState();
+      const next = TRACKS[trackIndex];
+      console.log('[fake-plugin] now playing: ' + next.displayName + (i >= 0 ? ' (' + pick.why + ')' : ''));
+      await post('/api/plugin/playing', { sequence: next.name, seconds_played: 0 });
+      const upcoming = TRACKS[(trackIndex + 1) % TRACKS.length];
+      await post('/api/plugin/next', { sequence: upcoming.name });
+    } finally {
+      advancing = false;
+    }
     return; // skip position this tick — we'll send next tick
   }
 
@@ -485,10 +544,12 @@ async function uploadAudioFiles() {
 async function announceStart() {
   if (!token) return;
   const cur = TRACKS[trackIndex];
-  const ok1 = await post('/api/plugin/playing', { sequence: cur.name, seconds_played: 0 });
+  saveState();
+  const elapsed = Math.max(0, Math.floor((Date.now() - trackStartedAt) / 1000));
+  const ok1 = await post('/api/plugin/playing', { sequence: cur.name, seconds_played: elapsed });
   const next = TRACKS[(trackIndex + 1) % TRACKS.length];
   await post('/api/plugin/next', { sequence: next.name });
-  if (ok1) console.log('[fake-plugin] announced start: ' + cur.displayName);
+  if (ok1) console.log('[fake-plugin] announced: ' + cur.displayName + ' @ ' + elapsed + 's');
 }
 
 // ============================================================
