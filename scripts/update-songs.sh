@@ -75,8 +75,15 @@ sqlite3 -cmd ".timeout 5000" "$DB" <<EOF
 DELETE FROM viewer_page_templates WHERE name = 'Stage Lights' AND is_builtin = 0;
 UPDATE viewer_page_templates SET is_active = 0;
 INSERT INTO viewer_page_templates (name, html, is_active, is_builtin)
-  VALUES ('Stage Lights', readfile('$TMP/stage-lights.html'), 1, 0);
+  VALUES ('Stage Lights', CAST(readfile('$TMP/stage-lights.html') AS TEXT), 1, 0);
 EOF
+
+# The template must be stored as TEXT (readfile() returns a BLOB, which
+# ShowPilot can't render). Check before it goes into the seed.
+t="$(sqlite3 "$DB" "SELECT typeof(html) FROM viewer_page_templates WHERE name = 'Stage Lights' AND is_active = 1;")"
+[ "$t" = "text" ] || { log "ERROR: template stored as '$t', not text"; exit 1; }
+code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/ || true)"
+[ "$code" = "200" ] || { log "ERROR: viewer page answers HTTP $code; not saving the seed"; exit 1; }
 
 log "saving this as the new seed..."
 /opt/showpilot-demo/scripts/build-seed.sh snapshot
