@@ -59,6 +59,14 @@ if [ "$MODE" = "snapshot" ]; then
   # Don't snapshot the next-reset file — it's regenerated every cycle
   rm -f "$SEED_DIR/data/demo-next-reset.json"
 
+  # The banner's countdown reads this file. Only a reset used to write it,
+  # so after a snapshot it kept the old time and showed "Resets in now".
+  # The cron resets on the hour: the next reset is the top of the next hour.
+  NEXT_RESET="$(date -u -d "$(date -u +%Y-%m-%dT%H:00:00Z) + 1 hour" +%Y-%m-%dT%H:%M:%S.000Z)"
+  echo "{\"nextResetAt\":\"$NEXT_RESET\"}" > "$LIVE_DIR/data/demo-next-reset.json"
+  chown showpilot:showpilot "$LIVE_DIR/data/demo-next-reset.json" 2>/dev/null || true
+  log "next reset at $NEXT_RESET"
+
   log "starting services again..."
   pm2 start showpilot-demo >/dev/null 2>&1
   pm2 start showpilot-demo-fakeplugin >/dev/null 2>&1
