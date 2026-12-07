@@ -129,8 +129,15 @@ whose lights take their colours from the playing song's cover art. To use it,
 paste it into **Viewer Page → Templates → New template** in the demo admin,
 make it active, then snapshot.
 
-After changing the songs or the template, update the live copy and re-snapshot,
-otherwise each reset brings back the old seed:
+The quickest way to install or refresh both (pauses the reset cron, installs
+the songs, makes Stage Lights active, snapshots):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ShowPilotFPP/showpilot-demo/main/scripts/update-songs.sh | sudo bash
+```
+
+Or by hand. After changing the songs or the template, update the live copy and
+re-snapshot, otherwise each reset brings back the old seed:
 
 ```bash
 # with the updated bundle in /opt/showpilot-demo-bundle (git pull or a fresh copy):

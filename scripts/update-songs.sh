@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# ============================================================
+# ShowPilot Demo — install the demo songs + Stage Lights template
+# ============================================================
+# Downloads the current fake plugin, its MP3s and the Stage Lights
+# viewer template from GitHub, restarts the fake plugin so ShowPilot
+# gets the new songs, makes Stage Lights the active viewer page, and
+# snapshots the result as the new seed (so resets keep it).
+#
+# The 10-minute reset cron is paused while this runs, otherwise a
+# reset could wipe the changes before the snapshot.
+#
+# Run as root on the demo LXC:
+#   curl -fsSL https://raw.githubusercontent.com/ShowPilotFPP/showpilot-demo/main/scripts/update-songs.sh | sudo bash
+# ============================================================
+set -euo pipefail
+
+RAW="https://raw.githubusercontent.com/ShowPilotFPP/showpilot-demo/main"
+FP_DIR="/opt/showpilot-demo-fakeplugin"
+DB="/opt/showpilot-demo/data/showpilot.db"
+CRON="/etc/cron.d/showpilot-demo"
+TMP="$(mktemp -d)"
+SONGS="the_final_bell ominous_swing sleigh_bell_lift sleigh_bells_galore sparkling_top"
+
+log() { echo "[update-songs] $*"; }
+
+[ "$(id -u)" = "0" ] || { echo "Run as root (sudo)."; exit 1; }
+command -v sqlite3 >/dev/null || { echo "sqlite3 is missing (apt install sqlite3)."; exit 1; }
+
+# Pause the reset cron; put it back however this script ends.
+if [ -f "$CRON" ]; then
+  mv "$CRON" "$TMP/cron.bak"
+  trap 'mv "$TMP/cron.bak" "$CRON"; rm -rf "$TMP"; echo "[update-songs] reset cron restored"' EXIT
+  log "reset cron paused"
+else
+  trap 'rm -rf "$TMP"' EXIT
+fi
+
+log "downloading fake plugin, songs and template..."
+curl -fsSL "$RAW/fakeplugin/fake-plugin.js" -o "$TMP/fake-plugin.js"
+node --check "$TMP/fake-plugin.js"
+mkdir -p "$TMP/audio"
+for s in $SONGS; do
+  curl -fsSL "$RAW/fakeplugin/audio/$s.mp3" -o "$TMP/audio/$s.mp3"
+done
+curl -fsSL "$RAW/templates/stage-lights.html" -o "$TMP/stage-lights.html"
+grep -q '{PLAYLISTS}' "$TMP/stage-lights.html" || { echo "Template download looks wrong."; exit 1; }
+
+log "installing into $FP_DIR..."
+cp -f "$TMP/fake-plugin.js" "$FP_DIR/fake-plugin.js"
+mkdir -p "$FP_DIR/audio"
+rm -f "$FP_DIR/audio/"*.mp3
+cp -f "$TMP/audio/"*.mp3 "$FP_DIR/audio/"
+chmod 644 "$FP_DIR/audio/"*.mp3
+
+log "restarting the fake plugin..."
+pm2 restart showpilot-demo-fakeplugin >/dev/null
+
+log "waiting for ShowPilot to get the songs (up to 2 min)..."
+ok=0
+for i in $(seq 1 40); do
+  n="$(sqlite3 "$DB" "SELECT COUNT(*) FROM sequences WHERE name IN ('The_Final_Bell','Ominous_Swing','Sleigh_Bell_Lift','Sleigh_Bells_Galore','Sparkling_Top') AND audio_hash IS NOT NULL AND audio_hash != '';" 2>/dev/null || echo 0)"
+  if [ "$n" = "5" ]; then ok=1; break; fi
+  sleep 3
+done
+if [ "$ok" != "1" ]; then
+  log "ERROR: the songs didn't show up. Fake plugin log:"
+  pm2 logs showpilot-demo-fakeplugin --lines 30 --nostream || true
+  exit 1
+fi
+log "all 5 songs are in ShowPilot with audio"
+
+log "making Stage Lights the active viewer page..."
+sqlite3 -cmd ".timeout 5000" "$DB" <<EOF
+DELETE FROM viewer_page_templates WHERE name = 'Stage Lights' AND is_builtin = 0;
+UPDATE viewer_page_templates SET is_active = 0;
+INSERT INTO viewer_page_templates (name, html, is_active, is_builtin)
+  VALUES ('Stage Lights', readfile('$TMP/stage-lights.html'), 1, 0);
+EOF
+
+log "saving this as the new seed..."
+/opt/showpilot-demo/scripts/build-seed.sh snapshot
+
+log "done. Open https://demo.showpilot.dev to check."
+sqlite3 "$DB" "SELECT display_name FROM sequences ORDER BY sort_order;" | sed 's/^/  song: /'
