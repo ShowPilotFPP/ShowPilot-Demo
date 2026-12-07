@@ -539,6 +539,111 @@ async function uploadAudioFiles() {
 }
 
 // ============================================================
+// Stand-in for the ShowPilot audio daemon (the FPP plugin's
+// showpilot_audio.js)
+// ============================================================
+// On a real show, ShowPilot connects to the daemon on the FPP Pi
+// (ws://<fpp host>:8090) and relays FPP's exact playback position to every
+// phone ~4x a second, plus a "sync point" when a song starts. Phones lock
+// onto that. Without it (the demo before v0.2.8) each device fell back to
+// rougher timing and two devices could land in different places.
+//
+// This is a minimal WebSocket server (stdlib only, like the rest of this
+// file) sending the same messages as the daemon:
+//   {type:'position'|'syncPoint', playing, filename, positionSec, serverTimestamp}
+//   {type:'heartbeat', playing, serverTimestamp}
+// ShowPilot finds it through config.plugin_fpp_host = 127.0.0.1, which the
+// demo's seed sets (scripts/update-songs.sh). Port: config.audio_daemon_port
+// (default 8090) — keep FAKE_DAEMON_PORT the same.
+const DAEMON_PORT = Number(process.env.FAKE_DAEMON_PORT || 8090);
+const daemonClients = new Set();
+let lastSyncPointAt = 0;
+let syncTrack = null;
+
+function wsFrame(opcode, payload) {
+  const len = payload.length;
+  let head;
+  if (len < 126) { head = Buffer.from([0x80 | opcode, len]); }
+  else if (len < 65536) { head = Buffer.alloc(4); head[0] = 0x80 | opcode; head[1] = 126; head.writeUInt16BE(len, 2); }
+  else { head = Buffer.alloc(10); head[0] = 0x80 | opcode; head[1] = 127; head.writeBigUInt64BE(BigInt(len), 2); }
+  return Buffer.concat([head, payload]);
+}
+function daemonSend(obj) {
+  if (!daemonClients.size) return;
+  const frame = wsFrame(0x1, Buffer.from(JSON.stringify(obj)));
+  for (const sock of daemonClients) {
+    try { sock.write(frame); } catch (_e) { daemonClients.delete(sock); }
+  }
+}
+function positionMessage(type) {
+  const cur = TRACKS[trackIndex];
+  const now = Date.now();
+  return {
+    type,
+    playing: true,
+    filename: cur.mediaName,
+    positionSec: Math.max(0, (now - trackStartedAt) / 1000),
+    serverTimestamp: now,
+  };
+}
+// Same rules as the daemon: at most one sync point a second, none in the
+// first second of a song (it waits for a real position first).
+function daemonBroadcast() {
+  if (!daemonClients.size) return;
+  daemonSend(positionMessage('position'));
+  const now = Date.now();
+  const cur = TRACKS[trackIndex].name;
+  if (cur !== syncTrack) { syncTrack = cur; lastSyncPointAt = Math.max(trackStartedAt + 1000, now); return; }
+  if (now - lastSyncPointAt < 1000) return;
+  lastSyncPointAt = now;
+  daemonSend(positionMessage('syncPoint'));
+}
+
+function startDaemon() {
+  const server = http.createServer((req, res) => { res.writeHead(426); res.end('WebSocket only'); });
+  server.on('upgrade', (req, sock) => {
+    const key = req.headers['sec-websocket-key'];
+    if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') { sock.destroy(); return; }
+    const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    sock.setNoDelay(true);
+    daemonClients.add(sock);
+    console.log('[fake-plugin] daemon: ShowPilot connected (' + daemonClients.size + ')');
+    let buf = Buffer.alloc(0);
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      // Read client frames: answer pings, honour close, ignore the rest.
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        const masked = (buf[1] & 0x80) !== 0;
+        let len = buf[1] & 0x7f, off = 2;
+        if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+        else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+        const need = off + (masked ? 4 : 0) + len;
+        if (buf.length < need) return;
+        let payload = buf.subarray(off + (masked ? 4 : 0), need);
+        if (masked) {
+          const m = buf.subarray(off, off + 4);
+          payload = Buffer.from(payload.map((b, i) => b ^ m[i % 4]));
+        }
+        buf = buf.subarray(need);
+        if (opcode === 0x9) { try { sock.write(wsFrame(0xA, payload)); } catch (_e) {} }
+        else if (opcode === 0x8) { try { sock.end(wsFrame(0x8, Buffer.alloc(0))); } catch (_e) {} daemonClients.delete(sock); return; }
+      }
+    });
+    const drop = () => { if (daemonClients.delete(sock)) console.log('[fake-plugin] daemon: ShowPilot disconnected'); };
+    sock.on('close', drop);
+    sock.on('error', drop);
+    // Send the current position right away, like the daemon's first broadcast.
+    try { sock.write(wsFrame(0x1, Buffer.from(JSON.stringify(positionMessage('position'))))); } catch (_e) {}
+  });
+  server.on('error', (err) => console.warn('[fake-plugin] daemon: could not listen on ' + DAEMON_PORT + ': ' + err.message));
+  server.listen(DAEMON_PORT, '127.0.0.1', () => console.log('[fake-plugin] daemon: listening on 127.0.0.1:' + DAEMON_PORT));
+  setInterval(daemonBroadcast, 250);
+  setInterval(() => daemonSend({ type: 'heartbeat', playing: true, serverTimestamp: Date.now() }), 5000);
+}
+
+// ============================================================
 // Initial play announcement on startup
 // ============================================================
 async function announceStart() {
@@ -576,6 +681,7 @@ console.log('[fake-plugin] tracks: ' + TRACKS.length + ', cycle ' + Math.round(T
   await announceStart();
 })();
 
+startDaemon();
 setInterval(tick, 1000);
 setInterval(heartbeat, 30000);
 setInterval(syncSequences, 60000); // checks once a minute, only sends every 5

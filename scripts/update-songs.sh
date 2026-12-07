@@ -86,6 +86,15 @@ if [ "$ok" != "1" ]; then
 fi
 log "all 5 songs are in ShowPilot with audio"
 
+# The fake plugin also stands in for the FPP audio daemon (ws on
+# 127.0.0.1:8090), which is how phones get FPP's exact position on a real
+# show. Point ShowPilot at it; it reconnects within 10 s.
+code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/ || true)"
+[ "$code" = "426" ] || { log "ERROR: the fake plugin's daemon isn't answering on port 8090 (got '$code')"; pm2 logs showpilot-demo-fakeplugin --lines 20 --nostream || true; exit 1; }
+sqlite3 -cmd ".timeout 5000" "$DB" "UPDATE config SET plugin_fpp_host = '127.0.0.1', audio_daemon_port = 8090;" 2>/dev/null \
+  || sqlite3 -cmd ".timeout 5000" "$DB" "UPDATE config SET plugin_fpp_host = '127.0.0.1';"
+log "position feed: ShowPilot -> fake daemon on 127.0.0.1:8090"
+
 log "making Stage Lights the active viewer page..."
 sqlite3 -cmd ".timeout 5000" "$DB" <<EOF
 DELETE FROM viewer_page_templates WHERE name = 'Stage Lights' AND is_builtin = 0;

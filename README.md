@@ -252,7 +252,13 @@ difference (and shouldn't — the protocol is the abstraction).
 Tracks are hardcoded in `fake-plugin.js`. At the end of each song it asks
 ShowPilot what to play (`GET /api/plugin/state`: vote winner, jukebox request,
 PSA, race winner), like the real plugin, and otherwise plays the next track.
-It saves the current track to `state.json` next to itself, so the reset's
+It also stands in for the FPP plugin's audio daemon: a small WebSocket server
+on `127.0.0.1:8090` sending the daemon's `position` / `syncPoint` / `heartbeat`
+messages. ShowPilot connects to it because the seed sets
+`config.plugin_fpp_host = '127.0.0.1'`, and relays FPP's exact position to
+phones the same way as on a real show (without it, a Mac and a phone could
+settle at different points in the song). It saves the current track to
+`state.json` next to itself, so the reset's
 restart carries on mid-song instead of starting over at track 1. To add or
 remove tracks, edit the `TRACKS` array. After editing, re-run `build-seed.sh` so the seed picks up
 the new sequence list — otherwise resets will keep restoring the old sequences
