@@ -158,6 +158,16 @@ let lastSyncAt = 0;
 let token = null;
 let lastTokenAttempt = 0;
 let needsReannounce = false;
+// announced: ShowPilot has accepted /playing for the current track since
+// this process started. The reset cron starts ShowPilot and this plugin at
+// the same moment, so the first announce usually lands before ShowPilot is
+// listening and fails. Until it succeeds, tick() keeps retrying; otherwise
+// ShowPilot kept the seed's old song as "now playing", ignored our position
+// reports (different song) and told listeners the show wasn't playing
+// until the next song change.
+let announced = false;
+let reannouncing = false;
+let lastAnnounceTry = 0;
 
 // Cooldown logging — avoid filling logs when ShowPilot is down,
 // but use SEPARATE cooldowns per kind of error so e.g. one transient
@@ -296,26 +306,35 @@ async function tick() {
   // ShowPilot's state back in line: re-sync sequences and re-announce
   // the current track. We force-bypass the 5-min cooldown here because
   // ShowPilot was just restarted with a clean DB and needs everything.
-  if (needsReannounce) {
-    needsReannounce = false;
-    lastSyncAt = 0;
-    // After a reset, the audio cache was wiped along with the rest
-    // of the data dir. Force a re-upload by clearing the success
-    // flag and letting uploadAudioFiles() retry on its next tick.
-    audioUploadsSucceeded = false;
-    audioUploadsAttemptedAt = 0;
-    await syncSequences();
-    await uploadAudioFiles();
-    const cur = TRACKS[trackIndex];
-    const elapsedSec = (now - trackStartedAt) / 1000;
-    await post('/api/plugin/playing', {
-      sequence: cur.name,
-      // Pass current elapsed so the now_playing position is right.
-      seconds_played: Math.max(0, Math.floor(elapsedSec)),
-    });
-    const next = TRACKS[(trackIndex + 1) % TRACKS.length];
-    await post('/api/plugin/next', { sequence: next.name });
-    console.log('[fake-plugin] re-announced: ' + cur.displayName + ' @ ' + Math.floor(elapsedSec) + 's');
+  if (needsReannounce || !announced) {
+    if (reannouncing || now - lastAnnounceTry < 3000) return;
+    reannouncing = true;
+    lastAnnounceTry = now;
+    try {
+      lastSyncAt = 0;
+      // After a reset, the audio cache was wiped along with the rest
+      // of the data dir. Force a re-upload by clearing the success
+      // flag and letting uploadAudioFiles() retry on its next tick.
+      audioUploadsSucceeded = false;
+      audioUploadsAttemptedAt = 0;
+      await syncSequences();
+      await uploadAudioFiles();
+      const cur = TRACKS[trackIndex];
+      const elapsedSec = (Date.now() - trackStartedAt) / 1000;
+      const ok = await post('/api/plugin/playing', {
+        sequence: cur.name,
+        // Pass current elapsed so the now_playing position is right.
+        seconds_played: Math.max(0, Math.floor(elapsedSec)),
+      });
+      if (!ok) return; // ShowPilot not up yet: try again in 3 s
+      announced = true;
+      needsReannounce = false;
+      const next = TRACKS[(trackIndex + 1) % TRACKS.length];
+      await post('/api/plugin/next', { sequence: next.name });
+      console.log('[fake-plugin] announced: ' + cur.displayName + ' @ ' + Math.floor(elapsedSec) + 's');
+    } finally {
+      reannouncing = false;
+    }
   }
 
   const cur = TRACKS[trackIndex];
@@ -644,20 +663,6 @@ function startDaemon() {
 }
 
 // ============================================================
-// Initial play announcement on startup
-// ============================================================
-async function announceStart() {
-  if (!token) return;
-  const cur = TRACKS[trackIndex];
-  saveState();
-  const elapsed = Math.max(0, Math.floor((Date.now() - trackStartedAt) / 1000));
-  const ok1 = await post('/api/plugin/playing', { sequence: cur.name, seconds_played: elapsed });
-  const next = TRACKS[(trackIndex + 1) % TRACKS.length];
-  await post('/api/plugin/next', { sequence: next.name });
-  if (ok1) console.log('[fake-plugin] announced: ' + cur.displayName + ' @ ' + elapsed + 's');
-}
-
-// ============================================================
 // Main loop
 // ============================================================
 console.log('[fake-plugin] starting');
@@ -675,10 +680,9 @@ console.log('[fake-plugin] tracks: ' + TRACKS.length + ', cycle ' + Math.round(T
     }
   }
   console.log('[fake-plugin] token acquired');
-  await syncSequences();
+  // Syncing, uploading and announcing happen in tick() (announced is
+  // false), retried every 3 s until ShowPilot answers.
   await heartbeat();
-  await uploadAudioFiles();
-  await announceStart();
 })();
 
 startDaemon();
